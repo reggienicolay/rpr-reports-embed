@@ -2,6 +2,8 @@ import type { Env, LeadPayload, IngestResponse, QueueMessage } from '../types';
 import { getAgentConfig, isValidToken } from '../services/agent-config';
 import { checkDuplicate, markSeen } from '../services/dedup';
 import { checkRateLimit } from '../services/rate-limiter';
+import { trackIngest } from '../services/telemetry';
+import { detectDestination } from '../delivery/formatters';
 
 export async function handleIngest(
 	request: Request,
@@ -10,24 +12,31 @@ export async function handleIngest(
 	clientIp: string
 ): Promise<Response> {
 	if (!isValidToken(agentToken)) {
+		trackIngest(env, { status: 'error', agentToken, error: 'invalid_token' });
 		return jsonError('Invalid agent token format', 400);
 	}
 
 	const agent = await getAgentConfig(env.DB, agentToken);
 	if (!agent) {
+		trackIngest(env, { status: 'error', agentToken, error: 'not_found' });
 		return jsonError('Agent not found', 404);
 	}
 	if (!agent.active) {
+		trackIngest(env, { status: 'error', agentToken, destinationType: detectDestination(agent.webhook_url), error: 'inactive' });
 		return jsonError('Agent account is inactive', 403);
 	}
 
+	const destinationType = detectDestination(agent.webhook_url);
+
 	const contentType = request.headers.get('content-type') || '';
 	if (!contentType.includes('application/json')) {
+		trackIngest(env, { status: 'error', agentToken, destinationType, error: 'invalid_content_type' });
 		return jsonError('Content-Type must be application/json', 415);
 	}
 
 	const contentLength = parseInt(request.headers.get('content-length') || '0', 10);
 	if (contentLength > 65_536) {
+		trackIngest(env, { status: 'error', agentToken, destinationType, error: 'body_too_large' });
 		return jsonError('Request body too large (max 64KB)', 413);
 	}
 
@@ -35,15 +44,20 @@ export async function handleIngest(
 	try {
 		payload = await request.json() as LeadPayload;
 	} catch {
+		trackIngest(env, { status: 'error', agentToken, destinationType, error: 'invalid_json' });
 		return jsonError('Invalid JSON body', 400);
 	}
 
+	const widgetVersion = payload._meta?.widget_version || 'unknown';
+
 	if (!payload.email && !payload.phone) {
+		trackIngest(env, { status: 'error', agentToken, destinationType, widgetVersion, error: 'missing_contact' });
 		return jsonError('At least one of email or phone is required', 400);
 	}
 
 	const rateCheck = await checkRateLimit(env.RATE_LIMITER, agentToken, clientIp, agent.rate_limit_per_min);
 	if (!rateCheck.allowed) {
+		trackIngest(env, { status: 'rate_limited', agentToken, destinationType, widgetVersion });
 		return Response.json(
 			{ status: 'error', error: 'Rate limit exceeded' } satisfies IngestResponse,
 			{
@@ -55,6 +69,7 @@ export async function handleIngest(
 
 	const isDuplicate = await checkDuplicate(env.IDEMPOTENCY, agentToken, payload);
 	if (isDuplicate) {
+		trackIngest(env, { status: 'duplicate', agentToken, destinationType, widgetVersion });
 		return Response.json(
 			{ status: 'duplicate' } satisfies IngestResponse,
 			{ status: 200, headers: corsHeaders() }
@@ -73,6 +88,8 @@ export async function handleIngest(
 
 	await env.LEAD_QUEUE.send(message);
 	await markSeen(env.IDEMPOTENCY, agentToken, payload);
+
+	trackIngest(env, { status: 'queued', agentToken, destinationType, widgetVersion });
 
 	return Response.json(
 		{ status: 'queued', id: messageId } satisfies IngestResponse,

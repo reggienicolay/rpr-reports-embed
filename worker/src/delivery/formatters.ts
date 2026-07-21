@@ -13,7 +13,7 @@ interface ProxyMeta {
 	attempt: number;
 }
 
-type Destination = 'slack' | 'discord' | 'ntfy' | 'simplepush' | 'pushover' | 'default';
+export type Destination = 'slack' | 'discord' | 'ntfy' | 'simplepush' | 'pushover' | 'default';
 
 const PATTERNS: [RegExp, Destination][] = [
 	[/^https:\/\/hooks\.slack\.com\//i, 'slack'],
@@ -27,7 +27,7 @@ const PATTERNS: [RegExp, Destination][] = [
 	[/^https:\/\/api\.pushover\.net\/1\/messages\.json/i, 'pushover'],
 ];
 
-function detectDestination(url: string): Destination {
+export function detectDestination(url: string): Destination {
 	for (const [pattern, dest] of PATTERNS) {
 		if (pattern.test(url)) return dest;
 	}

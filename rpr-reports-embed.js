@@ -1,10 +1,15 @@
 /**
- * rpr-reports-embed.js  v1.5.1
+ * rpr-reports-embed.js  v1.6.0
  *
  * Standalone market report lead capture widget.
  * Drop a single <script> tag on any page — no framework, no jQuery.
  *
  * IMPORTANT: Do NOT add async or defer to this script tag.
+ *
+ * v1.6.0: Phase 4.3 — Observability. Adds sendBeacon telemetry on widget
+ * init to track where widgets are deployed (hostname, path, agent token).
+ * Only fires when data-proxy is present. Wrapped in try/catch — telemetry
+ * can never break the widget.
  *
  * v1.5.1: Pushover fix — only the Messages API URL (/1/messages.json) gets
  * token/user formatting. Pushover's inbound Webhooks (/1/webhooks/<id>.json)
@@ -908,7 +913,7 @@
 						/* Proxy mode — send standard JSON to the Worker which handles
 						   formatting and delivery server-side. */
 						webhookPayload._meta = {
-							widget_version: '1.5.1',
+							widget_version: '1.6.0',
 							source_url:     window.location.href,
 							timestamp:      new Date().toISOString(),
 						};
@@ -1436,6 +1441,23 @@
 			default:         initInline();   break;
 		}
 		processRetryQueue();
+
+		if ( CFG.proxy && navigator.sendBeacon ) {
+			try {
+				var proxyBase = CFG.proxy.replace( /\/[^/]+$/, '' );
+				var tokenMatch = CFG.proxy.match( /\/([a-zA-Z0-9_]+)$/ );
+				navigator.sendBeacon( proxyBase + '/api/events', JSON.stringify( {
+					event: 'widget_load',
+					displayMode: CFG.displayMode,
+					formMode: CFG.formMode,
+					version: '1.6.0',
+					deliveryMode: 'proxy',
+					pageHostname: location.hostname,
+					pagePath: location.pathname,
+					agentToken: tokenMatch ? tokenMatch[1] : 'unknown'
+				} ) );
+			} catch ( e ) { /* telemetry must never break the widget */ }
+		}
 	}
 
 	if ( document.readyState === 'loading' ) {
