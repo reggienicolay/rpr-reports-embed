@@ -41,3 +41,12 @@ bindings = [
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RateLimiter"]
+
+# --- Analytics Engine (telemetry) ---
+[[analytics_engine_datasets]]
+binding = "ANALYTICS"
+dataset = "rpr_lead_events"
+
+# --- Cron Triggers (daily aggregation at 2 AM UTC) ---
+[triggers]
+crons = ["0 2 * * *"]

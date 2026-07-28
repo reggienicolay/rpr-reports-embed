@@ -2,7 +2,9 @@ import type { Env, QueueMessage } from './types';
 import { handleHealth } from './routes/health';
 import { handleIngest, corsHeaders } from './routes/ingest';
 import { handleAdmin } from './routes/admin';
+import { handleEvents } from './routes/events';
 import { handleDelivery } from './delivery/handler';
+import { aggregateDailyStats } from './services/daily-aggregation';
 
 export { RateLimiter } from './services/rate-limiter';
 
@@ -29,6 +31,10 @@ export default {
 			return handleHealth();
 		}
 
+		if (path === '/api/events' && request.method === 'POST') {
+			return handleEvents(request, env);
+		}
+
 		if (path.startsWith('/api/config')) {
 			return handleAdmin(request, env, path);
 		}
@@ -48,5 +54,13 @@ export default {
 
 	async queue(batch: MessageBatch, env: Env): Promise<void> {
 		await handleDelivery(batch as MessageBatch<QueueMessage>, env);
+	},
+
+	async scheduled(
+		_controller: ScheduledController,
+		env: Env,
+		_ctx: ExecutionContext,
+	): Promise<void> {
+		await aggregateDailyStats(env);
 	},
 } satisfies ExportedHandler<Env>;

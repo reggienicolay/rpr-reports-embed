@@ -5,6 +5,9 @@ export interface Env {
 	DLQ: Queue;
 	RATE_LIMITER: DurableObjectNamespace;
 	ADMIN_API_KEY: string;
+	ANALYTICS: AnalyticsEngineDataset;
+	CF_API_TOKEN: string;
+	CF_ACCOUNT_ID: string;
 }
 
 export interface AgentConfig {
