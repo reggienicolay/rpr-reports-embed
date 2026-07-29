@@ -8,6 +8,8 @@ export interface Env {
 	ANALYTICS: AnalyticsEngineDataset;
 	CF_API_TOKEN: string;
 	CF_ACCOUNT_ID: string;
+	TURNSTILE_SECRET_KEY: string;
+	TURNSTILE_SITE_KEY: string;
 }
 
 export interface AgentConfig {
@@ -35,6 +37,7 @@ export interface LeadPayload {
 	gdpr_consent?: number | null;
 	source_url?: string;
 	timestamp?: string;
+	cf_turnstile_response?: string;
 	_meta?: {
 		widget_version?: string;
 		source_url?: string;

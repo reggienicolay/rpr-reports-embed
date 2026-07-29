@@ -42,6 +42,10 @@ bindings = [
 tag = "v1"
 new_sqlite_classes = ["RateLimiter"]
 
+# --- Turnstile (bot protection) ---
+[vars]
+TURNSTILE_SITE_KEY = "1x00000000000000000000BB"
+
 # --- Analytics Engine (telemetry) ---
 [[analytics_engine_datasets]]
 binding = "ANALYTICS"

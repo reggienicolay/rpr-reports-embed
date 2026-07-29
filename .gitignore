@@ -18,6 +18,8 @@ Desktop.ini
 # Environment
 .env
 .env.local
+.dev.vars
+worker/.dev.vars
 
 # Test pages (root-level only; test/ folder is tracked)
 /test*.html

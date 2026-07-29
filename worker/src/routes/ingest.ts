@@ -4,6 +4,7 @@ import { checkDuplicate, markSeen } from '../services/dedup';
 import { checkRateLimit } from '../services/rate-limiter';
 import { trackIngest } from '../services/telemetry';
 import { detectDestination } from '../delivery/formatters';
+import { verifyTurnstile } from '../services/turnstile';
 
 export async function handleIngest(
 	request: Request,
@@ -55,6 +56,20 @@ export async function handleIngest(
 		return jsonError('At least one of email or phone is required', 400);
 	}
 
+	const turnstileToken = payload.cf_turnstile_response;
+	if (turnstileToken) {
+		const result = await verifyTurnstile(env.TURNSTILE_SECRET_KEY, turnstileToken, clientIp);
+		if (result.success) {
+			trackIngest(env, { status: 'turnstile_pass', agentToken, destinationType, widgetVersion });
+		} else {
+			trackIngest(env, { status: 'turnstile_fail', agentToken, destinationType, widgetVersion, error: result.error });
+			return Response.json(
+				{ status: 'error', error: 'Bot detected' } satisfies IngestResponse,
+				{ status: 403, headers: corsHeaders() }
+			);
+		}
+	}
+
 	const rateCheck = await checkRateLimit(env.RATE_LIMITER, agentToken, clientIp, agent.rate_limit_per_min);
 	if (!rateCheck.allowed) {
 		trackIngest(env, { status: 'rate_limited', agentToken, destinationType, widgetVersion });
@@ -77,6 +92,8 @@ export async function handleIngest(
 	}
 
 	const messageId = crypto.randomUUID();
+
+	delete payload.cf_turnstile_response;
 
 	const message: QueueMessage = {
 		id: messageId,
