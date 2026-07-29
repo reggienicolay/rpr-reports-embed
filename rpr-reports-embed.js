@@ -1,10 +1,14 @@
 /**
- * rpr-reports-embed.js  v1.6.0
+ * rpr-reports-embed.js  v1.7.0
  *
  * Standalone market report lead capture widget.
  * Drop a single <script> tag on any page — no framework, no jQuery.
  *
  * IMPORTANT: Do NOT add async or defer to this script tag.
+ *
+ * v1.7.0: Phase 3.4 — Turnstile bot protection. Loads Cloudflare Turnstile
+ * (invisible mode) when data-proxy is present. Execute-on-submit pattern avoids
+ * token expiry. Graceful degradation if Turnstile script is blocked.
  *
  * v1.6.0: Phase 4.3 — Observability. Adds sendBeacon telemetry on widget
  * init to track where widgets are deployed (hostname, path, agent token).
@@ -227,6 +231,12 @@
 		console.error( 'RPR Reports Embed: data-webhook must be an HTTPS URL. Webhook disabled.' );
 		CFG.webhook = '';
 	}
+
+	/* ── Turnstile bot protection (invisible mode) ─────────────── */
+	var TURNSTILE_SITE_KEY = '1x00000000000000000000BB';
+	var _rprTurnstileReady = false;
+	var _rprTurnstileWidgetId = null;
+	var _rprTurnstileToken = null;
 
 	/* ── Derived colors ──────────────────────────────────────────── */
 
@@ -893,6 +903,24 @@
 			const selectedIndex = parseInt( step1.querySelector( '[data-field-id="area"]' ).value, 10 );
 			if ( isNaN( selectedIndex ) || ! CFG.reports[ selectedIndex ] ) return;
 
+			/* Turnstile: execute challenge and wait for token (5s timeout) */
+			if ( CFG.proxy && _rprTurnstileReady && _rprTurnstileWidgetId != null ) {
+				try {
+					_rprTurnstileToken = null;
+					turnstile.execute( _rprTurnstileWidgetId );
+					await new Promise( function ( resolve ) {
+						var elapsed = 0;
+						var interval = setInterval( function () {
+							elapsed += 100;
+							if ( _rprTurnstileToken || elapsed >= 5000 ) {
+								clearInterval( interval );
+								resolve();
+							}
+						}, 100 );
+					} );
+				} catch ( e ) { /* Turnstile execute failure — proceed without token */ }
+			}
+
 			/* BUG 5 FIX: lock BEFORE fetch to close the double-click race window */
 			wrap._rprSubmitted = true;
 			btn.disabled = true;
@@ -913,10 +941,13 @@
 						/* Proxy mode — send standard JSON to the Worker which handles
 						   formatting and delivery server-side. */
 						webhookPayload._meta = {
-							widget_version: '1.6.0',
+							widget_version: '1.7.0',
 							source_url:     window.location.href,
 							timestamp:      new Date().toISOString(),
 						};
+						if ( _rprTurnstileToken ) {
+							webhookPayload.cf_turnstile_response = _rprTurnstileToken;
+						}
 						fetchOpts = {
 							method:  'POST',
 							headers: { 'Content-Type': 'application/json' },
@@ -1112,6 +1143,7 @@
 				/* Unlock so user can retry */
 				wrap._rprSubmitted = false;
 				btn.disabled = false;
+				if ( _rprTurnstileWidgetId != null ) try { turnstile.reset( _rprTurnstileWidgetId ); } catch ( e ) { /* */ }
 				setTimeout( () => { status.textContent = ''; status.style.color = ''; }, 5000 );
 				return;
 			}
@@ -1144,6 +1176,7 @@
 			btn.disabled = false;
 			status.textContent = '';
 			status.style.color = '';
+			if ( _rprTurnstileWidgetId != null ) try { turnstile.reset( _rprTurnstileWidgetId ); } catch ( e ) { /* */ }
 			step1.querySelectorAll( '.rpr-r-input' ).forEach( el => { el.value = ''; clearError( el ); } );
 			const areaEl = step1.querySelector( '.rpr-r-select' );
 			if ( areaEl ) { areaEl.selectedIndex = 0; clearError( areaEl ); }
@@ -1450,13 +1483,45 @@
 					event: 'widget_load',
 					displayMode: CFG.displayMode,
 					formMode: CFG.formMode,
-					version: '1.6.0',
+					version: '1.7.0',
 					deliveryMode: 'proxy',
 					pageHostname: location.hostname,
 					pagePath: location.pathname,
 					agentToken: tokenMatch ? tokenMatch[1] : 'unknown'
 				} ) );
 			} catch ( e ) { /* telemetry must never break the widget */ }
+		}
+
+		if ( CFG.proxy && typeof document !== 'undefined' ) {
+			try {
+				var tsContainer = document.createElement( 'div' );
+				tsContainer.id = '_rpr_ts';
+				tsContainer.style.cssText = 'position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;';
+				document.body.appendChild( tsContainer );
+
+				window._rprTurnstileReady = function () {
+					try {
+						_rprTurnstileWidgetId = turnstile.render( '#_rpr_ts', {
+							sitekey: TURNSTILE_SITE_KEY,
+							size: 'compact',
+							execution: 'execute',
+							appearance: 'interaction-only',
+							callback: function ( token ) { _rprTurnstileToken = token; },
+							'error-callback': function () { _rprTurnstileReady = false; },
+							'expired-callback': function () {
+								_rprTurnstileToken = null;
+								if ( _rprTurnstileWidgetId != null ) turnstile.reset( _rprTurnstileWidgetId );
+							}
+						} );
+						_rprTurnstileReady = true;
+					} catch ( e ) { /* Turnstile render failure must not break the widget */ }
+				};
+
+				var tsScript = document.createElement( 'script' );
+				tsScript.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=_rprTurnstileReady';
+				tsScript.async = true;
+				document.head.appendChild( tsScript );
+			} catch ( e ) { /* Turnstile loading failure must not break the widget */ }
 		}
 	}
 
